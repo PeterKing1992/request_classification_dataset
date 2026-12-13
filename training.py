@@ -32,11 +32,9 @@ def make_example_data():
 
 @torch.no_grad()
 def evaluate(model, X_data, v_data, loss_fn, *, return_predictions=False):
-    """Return BCE and thresholded accuracy without changing model parameters."""
-    # TODO: switch to evaluation mode, compute predictions, BCE, and accuracy.
     model.eval()
     results = model(X_data)
-    predictions =(results >= 0.5).float()
+    predictions = results.argmax(dim=1)
     accuracy = (predictions == v_data).float().mean()
     loss = loss_fn(results, v_data)
     if return_predictions:
@@ -74,13 +72,14 @@ def save_training_plots(results, test_labels, test_predictions):
     fig.savefig(plot_dir / "accuracy_curve.png", dpi=180, bbox_inches="tight")
     plt.close(fig)
 
-    fig, ax = plt.subplots()
+    fig, ax = plt.subplots(figsize=(15, 15))
     ConfusionMatrixDisplay.from_predictions(
         test_labels.cpu().flatten().long(),
         test_predictions.cpu().flatten().long(),
-        labels=[0, 1],
+        labels=range(77),
+        include_values=False,
         cmap="Blues",
-        colorbar=False,
+        colorbar=True,
         ax=ax,
     )
     ax.set_title("Confusion matrix on the test set")
@@ -96,7 +95,7 @@ def training_loop(model, train_set, train_v, validation_set, validation_v,
                   patience=12, min_delta=1e-4, lr=1e-4):
     """Train, select on validation loss, restore the best state, then test once."""
     optimizer = torch.optim.Adam(model.parameters(), lr=lr)
-    loss_fn = nn.BCELoss()
+    loss_fn = nn.CrossEntropyLoss()
     batch_starts = list(range(0, len(train_set), batch_size))
     # TODO 2: initialise histories for training loss, validation loss, and
     #         validation accuracy, along with best-state and stale-epoch trackers.
@@ -119,7 +118,7 @@ def training_loop(model, train_set, train_v, validation_set, validation_v,
             forward_result = model(train_set[i: i+batch_size])
             batch_labels = train_v[i: i+batch_size]
             loss = loss_fn(forward_result, batch_labels)
-            correct += ((forward_result >= 0.5) == batch_labels).sum().item()
+            correct += (forward_result.argmax(dim=1) == batch_labels).sum().item()
             training_loss_list.append(loss.item())
             optimizer.zero_grad()
             loss.backward()
