@@ -1,3 +1,6 @@
+from datetime import datetime
+from pathlib import Path
+
 # We import torch and the nn module
 import torch
 import torch.nn as nn
@@ -8,9 +11,11 @@ from tqdm import tqdm
 
 # We need few items from Scikit-Learn
 import sklearn.datasets as DataSets
+from sklearn.metrics import ConfusionMatrixDisplay
 
 # Also we need to plot few curves
 import matplotlib.pyplot as plt
+from matplotlib.ticker import MaxNLocator, PercentFormatter
 
 from classifiers.linear_classifier import ticketClassifier
 
@@ -26,7 +31,7 @@ def make_example_data():
 
 
 @torch.no_grad()
-def evaluate(model, X_data, v_data, loss_fn):
+def evaluate(model, X_data, v_data, loss_fn, *, return_predictions=False):
     """Return BCE and thresholded accuracy without changing model parameters."""
     # TODO: switch to evaluation mode, compute predictions, BCE, and accuracy.
     model.eval()
@@ -34,7 +39,57 @@ def evaluate(model, X_data, v_data, loss_fn):
     predictions =(results >= 0.5).float()
     accuracy = (predictions == v_data).float().mean()
     loss = loss_fn(results, v_data)
+    if return_predictions:
+        return accuracy, loss, predictions
     return accuracy, loss
+
+
+def save_training_plots(results, test_labels, test_predictions):
+    model_name = type(results["model"]).__name__
+    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+    plot_dir = Path(__file__).resolve().parent / "plots" / f"{model_name}_{timestamp}"
+    plot_dir.mkdir(parents=True)
+
+    epochs = range(1, results["stopping_epoch"] + 1)
+    marker = "o" if len(epochs) <= 20 else None
+
+    fig, ax = plt.subplots(figsize=(8, 4.5))
+    ax.plot(epochs, results["training_loss_history"], label="Training", marker=marker)
+    ax.plot(epochs, results["validation_loss_history"], label="Validation", marker=marker)
+    ax.set(title="Training and validation loss", xlabel="Epoch", ylabel="Loss")
+    ax.xaxis.set_major_locator(MaxNLocator(integer=True))
+    ax.grid(axis="y", alpha=0.25)
+    ax.legend()
+    fig.savefig(plot_dir / "loss_curve.png", dpi=180, bbox_inches="tight")
+    plt.close(fig)
+
+    fig, ax = plt.subplots(figsize=(8, 4.5))
+    ax.plot(epochs, results["training_accuracy_history"], label="Training", marker=marker)
+    ax.plot(epochs, results["validation_accuracy_history"], label="Validation", marker=marker)
+    ax.set(title="Training and validation accuracy", xlabel="Epoch", ylabel="Accuracy")
+    ax.xaxis.set_major_locator(MaxNLocator(integer=True))
+    ax.yaxis.set_major_formatter(PercentFormatter(1))
+    ax.grid(axis="y", alpha=0.25)
+    ax.legend()
+    fig.savefig(plot_dir / "accuracy_curve.png", dpi=180, bbox_inches="tight")
+    plt.close(fig)
+
+    fig, ax = plt.subplots()
+    ConfusionMatrixDisplay.from_predictions(
+        test_labels.cpu().flatten().long(),
+        test_predictions.cpu().flatten().long(),
+        labels=[0, 1],
+        cmap="Blues",
+        colorbar=False,
+        ax=ax,
+    )
+    ax.set_title("Confusion matrix on the test set")
+    fig.savefig(plot_dir / "confusion_matrix.png", dpi=180, bbox_inches="tight")
+    plt.close(fig)
+
+    print(f"Plots saved to {plot_dir}")
+    return plot_dir
+
 
 def training_loop(model, train_set, train_v, validation_set, validation_v,
                   test_set, test_v, max_epochs=300, batch_size=40,
@@ -44,6 +99,7 @@ def training_loop(model, train_set, train_v, validation_set, validation_v,
     # TODO 2: initialise histories for training loss, validation loss, and
     #         validation accuracy, along with best-state and stale-epoch trackers.
     training_loss_history = []
+    training_accuracy_history = []
     validation_loss_history= []
     validation_accuracy_history=[]
     best_state =None
@@ -55,13 +111,16 @@ def training_loop(model, train_set, train_v, validation_set, validation_v,
     # TODO 3: for every training mini-batch, run zero-grad, forward, loss,
     #         backward, and optimiser step.
         training_loss_list = []
+        correct = 0
         for i in batch_starts:
             optimizer = torch.optim.Adam(model.parameters()
                             , lr=0.0001 # this specifies the learning rate
                             )
             forward_result=model.forward(train_set[i: i+batch_size])
             loss_fn = nn.BCELoss()
-            loss = loss_fn(forward_result, train_v[i: i+batch_size])
+            batch_labels = train_v[i: i+batch_size]
+            loss = loss_fn(forward_result, batch_labels)
+            correct += ((forward_result >= 0.5) == batch_labels).sum().item()
             training_loss_list.append(loss.item())
             optimizer.zero_grad()
             loss.backward()
@@ -74,6 +133,7 @@ def training_loop(model, train_set, train_v, validation_set, validation_v,
 
         mean_loss = sum(training_loss_list) / len(training_loss_list)
         training_loss_history.append(mean_loss)
+        training_accuracy_history.append(correct / len(train_v))
         
     # TODO 5: save a deep copy whenever validation loss improves by `min_delta`;
     #         stop after `patience` non-improving epochs.
@@ -92,12 +152,15 @@ def training_loop(model, train_set, train_v, validation_set, validation_v,
     model.load_state_dict(best_state)
     validation_accuracy,validation_loss = evaluate(model, validation_set, validation_v, nn.BCELoss())
 
-    accuracy, loss = evaluate(model, test_set, test_v, nn.BCELoss())
+    accuracy, loss, test_predictions = evaluate(
+        model, test_set, test_v, nn.BCELoss(), return_predictions=True
+    )
     
     # TODO 7: return the model, histories, best/stopping epochs, settings, and
     #         selected validation/final test metrics in a dictionary.
-    return {
-        "model": model, 
+    results = {
+        "model": model,
+        "training_accuracy_history": training_accuracy_history,
         "training_loss_history": training_loss_history, 
         "validation_loss_history": validation_loss_history, 
         "validation_accuracy_history": validation_accuracy_history, 
@@ -110,6 +173,8 @@ def training_loop(model, train_set, train_v, validation_set, validation_v,
         "patience": patience,
         "minimum_improvement": min_delta
     }
+    results["plot_dir"] = save_training_plots(results, test_v, test_predictions)
+    return results
 
 
 def run_training(train_set, train_v, validation_set, validation_v, test_set, test_v):
@@ -133,12 +198,5 @@ def run_training(train_set, train_v, validation_set, validation_v, test_set, tes
     print("Patience:", result_dict["patience"])
     print("Minimum improvement:", result_dict["minimum_improvement"])
     print("Final test accuracy:", result_dict["test_accuracy"])
-    # TODO 3: plot training and validation BCE against completed epoch number.
-    epochs = range(1, result_dict["stopping_epoch"] + 1)
-    plt.plot(epochs, result_dict["training_loss_history"], label="Training Loss")
-    plt.plot(epochs, result_dict["validation_loss_history"], label="Validation Loss")
-    plt.xlabel("Epochs")
-    plt.ylabel("Loss")
-    plt.legend()
-    plt.show()
+
     return result_dict
