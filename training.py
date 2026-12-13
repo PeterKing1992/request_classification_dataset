@@ -35,7 +35,7 @@ def evaluate(model, X_data, v_data, loss_fn, *, return_predictions=False):
     """Return BCE and thresholded accuracy without changing model parameters."""
     # TODO: switch to evaluation mode, compute predictions, BCE, and accuracy.
     model.eval()
-    results = model.forward(X_data)
+    results = model(X_data)
     predictions =(results >= 0.5).float()
     accuracy = (predictions == v_data).float().mean()
     loss = loss_fn(results, v_data)
@@ -95,6 +95,8 @@ def training_loop(model, train_set, train_v, validation_set, validation_v,
                   test_set, test_v, max_epochs=300, batch_size=40,
                   patience=12, min_delta=1e-4, lr=1e-4):
     """Train, select on validation loss, restore the best state, then test once."""
+    optimizer = torch.optim.Adam(model.parameters(), lr=lr)
+    loss_fn = nn.BCELoss()
     batch_starts = list(range(0, len(train_set), batch_size))
     # TODO 2: initialise histories for training loss, validation loss, and
     #         validation accuracy, along with best-state and stale-epoch trackers.
@@ -103,21 +105,18 @@ def training_loop(model, train_set, train_v, validation_set, validation_v,
     validation_loss_history= []
     validation_accuracy_history=[]
     best_state =None
-    lowest_loss = 99999999
+    lowest_loss = float("inf")
     best_epoch = -1
     stale_epochs=0
     num_epochs = 0
     while num_epochs < max_epochs:
     # TODO 3: for every training mini-batch, run zero-grad, forward, loss,
     #         backward, and optimiser step.
+        model.train()
         training_loss_list = []
         correct = 0
         for i in batch_starts:
-            optimizer = torch.optim.Adam(model.parameters()
-                            , lr=0.0001 # this specifies the learning rate
-                            )
-            forward_result=model.forward(train_set[i: i+batch_size])
-            loss_fn = nn.BCELoss()
+            forward_result = model(train_set[i: i+batch_size])
             batch_labels = train_v[i: i+batch_size]
             loss = loss_fn(forward_result, batch_labels)
             correct += ((forward_result >= 0.5) == batch_labels).sum().item()
@@ -127,7 +126,7 @@ def training_loop(model, train_set, train_v, validation_set, validation_v,
             optimizer.step()
     # TODO 4: after every epoch, call `evaluate()` on validation data and append
     #         all three requested history values.
-        accuracy, loss = evaluate(model, validation_set, validation_v, nn.BCELoss())
+        accuracy, loss = evaluate(model, validation_set, validation_v, loss_fn)
         validation_loss_history.append(loss.item())
         validation_accuracy_history.append(accuracy.item())
 
@@ -137,7 +136,9 @@ def training_loop(model, train_set, train_v, validation_set, validation_v,
         
     # TODO 5: save a deep copy whenever validation loss improves by `min_delta`;
     #         stop after `patience` non-improving epochs.
-        if loss < lowest_loss - min_delta:
+        if loss.item() < lowest_loss - min_delta:
+            lowest_loss = loss.item()
+            stale_epochs = 0
             best_state = {k: v.clone() for k, v in model.state_dict().items()}
             best_epoch = num_epochs
         else:
@@ -150,10 +151,10 @@ def training_loop(model, train_set, train_v, validation_set, validation_v,
     # TODO 6: restore the selected checkpoint, evaluate validation again, and
     #         evaluate the held-out test set exactly once.
     model.load_state_dict(best_state)
-    validation_accuracy,validation_loss = evaluate(model, validation_set, validation_v, nn.BCELoss())
+    validation_accuracy,validation_loss = evaluate(model, validation_set, validation_v, loss_fn)
 
     accuracy, loss, test_predictions = evaluate(
-        model, test_set, test_v, nn.BCELoss(), return_predictions=True
+        model, test_set, test_v, loss_fn, return_predictions=True
     )
     
     # TODO 7: return the model, histories, best/stopping epochs, settings, and
@@ -177,21 +178,18 @@ def training_loop(model, train_set, train_v, validation_set, validation_v,
     return results
 
 
-def run_training(train_set, train_v, validation_set, validation_v, test_set, test_v):
-    # first, instantiate the model 
-    myModel = ticketClassifier()
+def run_training(train_set, train_v, validation_set, validation_v, test_set, test_v,
+                 *, model=None, lr=1e-4, batch_size=40, max_epochs=300,
+                 patience=12, min_delta=1e-4):
+    if model is None:
+        model = ticketClassifier()
 
-    # now define the optimizer
-    optimizer = torch.optim.Adam(myModel.parameters()
-                            , lr=0.0001 # this specifies the learning rate
-                            )
+    result_dict = training_loop(
+        model, train_set, train_v, validation_set, validation_v, test_set, test_v,
+        lr=lr, batch_size=batch_size, max_epochs=max_epochs,
+        patience=patience, min_delta=min_delta
+    )
 
-    myModel = ticketClassifier()
-
-    # TODO 1: call the completed `training_loop(myModel, train_set, train_v, validation_set, validation_v, test_set, test_v)`.
-    result_dict = training_loop(myModel, train_set, train_v, validation_set, validation_v, test_set, test_v)
-    # TODO 2: print best validation accuracy, best epoch, stopping epoch, patience,
-    #         minimum improvement, and the final one-time test accuracy.
     print("Best validation accuracy:", result_dict["validation_accuracy"])
     print("Best epoch:", result_dict["best_epoch"])
     print("Stopping epoch:", result_dict["stopping_epoch"])
