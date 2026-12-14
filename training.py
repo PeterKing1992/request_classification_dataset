@@ -42,6 +42,20 @@ def evaluate(model, X_data, v_data, loss_fn, *, batch_size=32, return_prediction
     return accuracy, loss
 
 
+def add_run_summary(ax, results):
+    best_accuracy = max(results["validation_accuracy_history"])
+    summary = (
+        f"Best validation accuracy {best_accuracy:.2%}    |    "
+        f"final test accuracy {results['test_accuracy'].item():.2%}\n"
+    )
+    ax.annotate(
+        summary, xy=(0.5, 0), xycoords="axes fraction",
+        xytext=(0, -48), textcoords="offset points",
+        ha="center", va="top", fontsize=10, linespacing=1.6,
+        bbox=dict(boxstyle="round,pad=0.6", facecolor="#f1f5f9", edgecolor="none")
+    )
+
+
 def save_training_plots(results, test_labels, test_predictions):
     model_name = type(results["model"]).__name__
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
@@ -58,6 +72,7 @@ def save_training_plots(results, test_labels, test_predictions):
     ax.xaxis.set_major_locator(MaxNLocator(integer=True))
     ax.grid(axis="y", alpha=0.25)
     ax.legend()
+    add_run_summary(ax, results)
     fig.savefig(plot_dir / "loss_curve.png", dpi=180, bbox_inches="tight")
     plt.close(fig)
 
@@ -69,6 +84,7 @@ def save_training_plots(results, test_labels, test_predictions):
     ax.yaxis.set_major_formatter(PercentFormatter(1))
     ax.grid(axis="y", alpha=0.25)
     ax.legend()
+    add_run_summary(ax, results)
     fig.savefig(plot_dir / "accuracy_curve.png", dpi=180, bbox_inches="tight")
     plt.close(fig)
 
@@ -83,6 +99,7 @@ def save_training_plots(results, test_labels, test_predictions):
         ax=ax,
     )
     ax.set_title("Confusion matrix on the test set")
+    add_run_summary(ax, results)
     fig.savefig(plot_dir / "confusion_matrix.png", dpi=180, bbox_inches="tight")
     plt.close(fig)
 
