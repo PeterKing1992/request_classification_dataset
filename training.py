@@ -31,9 +31,9 @@ def make_example_data():
 
 
 @torch.no_grad()
-def evaluate(model, X_data, v_data, loss_fn, *, return_predictions=False):
+def evaluate(model, X_data, v_data, loss_fn, *, batch_size=32, return_predictions=False):
     model.eval()
-    results = model(X_data)
+    results = torch.cat([model(batch) for batch in X_data.split(batch_size)])
     predictions = results.argmax(dim=1)
     accuracy = (predictions == v_data).float().mean()
     loss = loss_fn(results, v_data)
@@ -86,7 +86,6 @@ def save_training_plots(results, test_labels, test_predictions):
     fig.savefig(plot_dir / "confusion_matrix.png", dpi=180, bbox_inches="tight")
     plt.close(fig)
 
-    print(f"Plots saved to {plot_dir}")
     return plot_dir
 
 
@@ -125,9 +124,10 @@ def training_loop(model, train_set, train_v, validation_set, validation_v,
             optimizer.step()
     # TODO 4: after every epoch, call `evaluate()` on validation data and append
     #         all three requested history values.
-        accuracy, loss = evaluate(model, validation_set, validation_v, loss_fn)
+        accuracy, loss = evaluate(model, validation_set, validation_v, loss_fn, batch_size=batch_size)
         validation_loss_history.append(loss.item())
         validation_accuracy_history.append(accuracy.item())
+        print(f"Epoch {num_epochs + 1}/{max_epochs} - val loss {loss.item():.4f}, val accuracy {accuracy.item():.2%}")
 
         mean_loss = sum(training_loss_list) / len(training_loss_list)
         training_loss_history.append(mean_loss)
@@ -150,10 +150,10 @@ def training_loop(model, train_set, train_v, validation_set, validation_v,
     # TODO 6: restore the selected checkpoint, evaluate validation again, and
     #         evaluate the held-out test set exactly once.
     model.load_state_dict(best_state)
-    validation_accuracy,validation_loss = evaluate(model, validation_set, validation_v, loss_fn)
+    validation_accuracy,validation_loss = evaluate(model, validation_set, validation_v, loss_fn, batch_size=batch_size)
 
     accuracy, loss, test_predictions = evaluate(
-        model, test_set, test_v, loss_fn, return_predictions=True
+        model, test_set, test_v, loss_fn, batch_size=batch_size, return_predictions=True
     )
     
     # TODO 7: return the model, histories, best/stopping epochs, settings, and
@@ -189,11 +189,23 @@ def run_training(train_set, train_v, validation_set, validation_v, test_set, tes
         patience=patience, min_delta=min_delta
     )
 
-    print("Best validation accuracy:", result_dict["validation_accuracy"])
-    print("Best epoch:", result_dict["best_epoch"])
-    print("Stopping epoch:", result_dict["stopping_epoch"])
-    print("Patience:", result_dict["patience"])
-    print("Minimum improvement:", result_dict["minimum_improvement"])
-    print("Final test accuracy:", result_dict["test_accuracy"])
+    if result_dict["stopping_epoch"] < max_epochs:
+        print(f"Stopped early after {result_dict['stopping_epoch']} epochs.")
+
+    print(f"Using epoch {result_dict['best_epoch'] + 1} with {result_dict['validation_accuracy'].item():.2%} validation accuracy.")
+    print(f"Test accuracy: {result_dict['test_accuracy'].item():.2%}")
+    print(f"Saved plots to {result_dict['plot_dir']}")
 
     return result_dict
+
+
+def tokenize_data(df, tokenizer, device):
+    tokens = tokenizer(
+        df["text"].tolist(),
+        padding="max_length",
+        truncation=True,
+        max_length=64,
+        return_tensors="pt"
+    )
+    labels = torch.tensor(df["label"].tolist(), dtype=torch.long, device=device)
+    return tokens["input_ids"].to(device), labels
