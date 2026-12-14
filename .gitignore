@@ -2,3 +2,5 @@
 /banking77.csv
 /banking77_test.csv
 __pycache__/
+/distilbert_model/
+/plots/**/*.pt
