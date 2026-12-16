@@ -57,7 +57,8 @@ def add_run_summary(ax, results):
 
 
 def save_training_plots(results, test_labels, test_predictions):
-    model_name = type(results["model"]).__name__
+    model = results["model"]
+    model_name = getattr(model, "run_name", type(model).__name__)
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
     plot_dir = Path(__file__).resolve().parent / "plots" / f"{model_name}_{timestamp}"
     plot_dir.mkdir(parents=True)
@@ -110,7 +111,9 @@ def training_loop(model, train_set, train_v, validation_set, validation_v,
                   test_set, test_v, max_epochs=300, batch_size=40,
                   patience=12, min_delta=1e-4, lr=1e-4):
     """Train, select on validation loss, restore the best state, then test once."""
-    optimizer = torch.optim.Adam(model.parameters(), lr=lr)
+    optimizer = torch.optim.Adam([p for p in model.parameters() if p.requires_grad], lr=lr)
+    backbone = getattr(model, "distilbert", None)
+    frozen = backbone is not None and not any(p.requires_grad for p in backbone.parameters())
     loss_fn = nn.CrossEntropyLoss()
     batch_starts = list(range(0, len(train_set), batch_size))
     # TODO 2: initialise histories for training loss, validation loss, and
@@ -124,10 +127,13 @@ def training_loop(model, train_set, train_v, validation_set, validation_v,
     best_epoch = -1
     stale_epochs=0
     num_epochs = 0
-    while num_epochs < max_epochs:
+    epoch_limit = f"/{max_epochs}" if max_epochs is not None else ""
+    while max_epochs is None or num_epochs < max_epochs:
     # TODO 3: for every training mini-batch, run zero-grad, forward, loss,
     #         backward, and optimiser step.
         model.train()
+        if frozen:
+            backbone.eval()
         training_loss_list = []
         correct = 0
         for i in batch_starts:
@@ -144,7 +150,7 @@ def training_loop(model, train_set, train_v, validation_set, validation_v,
         accuracy, loss = evaluate(model, validation_set, validation_v, loss_fn, batch_size=batch_size)
         validation_loss_history.append(loss.item())
         validation_accuracy_history.append(accuracy.item())
-        print(f"Epoch {num_epochs + 1}/{max_epochs} - val loss {loss.item():.4f}, val accuracy {accuracy.item():.2%}")
+        print(f"Epoch {num_epochs + 1}{epoch_limit} - val loss {loss.item():.4f}, val accuracy {accuracy.item():.2%}")
 
         mean_loss = sum(training_loss_list) / len(training_loss_list)
         training_loss_history.append(mean_loss)
@@ -206,7 +212,7 @@ def run_training(train_set, train_v, validation_set, validation_v, test_set, tes
         patience=patience, min_delta=min_delta
     )
 
-    if result_dict["stopping_epoch"] < max_epochs:
+    if max_epochs is None or result_dict["stopping_epoch"] < max_epochs:
         print(f"Stopped early after {result_dict['stopping_epoch']} epochs.")
 
     print(f"Using epoch {result_dict['best_epoch'] + 1} with {result_dict['validation_accuracy'].item():.2%} validation accuracy.")
