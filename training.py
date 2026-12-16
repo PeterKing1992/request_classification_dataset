@@ -18,6 +18,7 @@ import matplotlib.pyplot as plt
 from matplotlib.ticker import MaxNLocator, PercentFormatter
 
 from classifiers.linear_classifier import ticketClassifier
+from classifiers.linear_classifier_contrastive_loss import supercon_loss, ticketClassifier as SupConClassifier
 
 
 def make_example_data():
@@ -33,7 +34,11 @@ def make_example_data():
 @torch.no_grad()
 def evaluate(model, X_data, v_data, loss_fn, *, batch_size=32, return_predictions=False):
     model.eval()
-    results = torch.cat([model(batch) for batch in X_data.split(batch_size)])
+    batches = []
+    for batch in X_data.split(batch_size):
+        logits, _ = model(batch)
+        batches.append(logits)
+    results = torch.cat(batches)
     predictions = results.argmax(dim=1)
     accuracy = (predictions == v_data).float().mean()
     loss = loss_fn(results, v_data)
@@ -109,7 +114,7 @@ def save_training_plots(results, test_labels, test_predictions):
 
 def training_loop(model, train_set, train_v, validation_set, validation_v,
                   test_set, test_v, max_epochs=300, batch_size=40,
-                  patience=12, min_delta=1e-4, lr=1e-4):
+                  patience=12, min_delta=1e-4, lr=1e-4, use_supcon=False):
     """Train, select on validation loss, restore the best state, then test once."""
     optimizer = torch.optim.Adam([p for p in model.parameters() if p.requires_grad], lr=lr)
     backbone = getattr(model, "distilbert", None)
@@ -136,12 +141,21 @@ def training_loop(model, train_set, train_v, validation_set, validation_v,
             backbone.eval()
         training_loss_list = []
         correct = 0
+        if use_supcon:
+            order = torch.randperm(len(train_set), device=train_set.device)
+            train_set = train_set[order]
+            train_v = train_v[order]
+
         for i in batch_starts:
-            forward_result = model(train_set[i: i+batch_size])
+            batch = train_set[i: i+batch_size]
             batch_labels = train_v[i: i+batch_size]
-            loss = loss_fn(forward_result, batch_labels)
-            correct += (forward_result.argmax(dim=1) == batch_labels).sum().item()
+            logits, features = model(batch)
+            loss = loss_fn(logits, batch_labels)
             training_loss_list.append(loss.item())
+            if use_supcon:
+                loss = loss + 0.1 * supercon_loss(features, batch_labels)
+
+            correct += (logits.argmax(dim=1) == batch_labels).sum().item()
             optimizer.zero_grad()
             loss.backward()
             optimizer.step()
@@ -202,14 +216,14 @@ def training_loop(model, train_set, train_v, validation_set, validation_v,
 
 def run_training(train_set, train_v, validation_set, validation_v, test_set, test_v,
                  *, model=None, lr=1e-4, batch_size=40, max_epochs=300,
-                 patience=12, min_delta=1e-4):
+                 patience=12, min_delta=1e-4, use_supcon=False):
     if model is None:
-        model = ticketClassifier()
+        model = SupConClassifier() if use_supcon else ticketClassifier()
 
     result_dict = training_loop(
         model, train_set, train_v, validation_set, validation_v, test_set, test_v,
         lr=lr, batch_size=batch_size, max_epochs=max_epochs,
-        patience=patience, min_delta=min_delta
+        patience=patience, min_delta=min_delta, use_supcon=use_supcon
     )
 
     if max_epochs is None or result_dict["stopping_epoch"] < max_epochs:

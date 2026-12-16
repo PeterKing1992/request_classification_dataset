@@ -21,4 +21,4 @@ class ticketClassifier(nn.Module):
         x = encoded.last_hidden_state[:, 0, :]
         x = self.relu(self.layer1(x))
         x = self.relu(self.layer2(x))
-        return self.output(x)
+        return self.output(x), x

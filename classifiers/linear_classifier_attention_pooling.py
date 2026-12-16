@@ -26,5 +26,5 @@ class ticketClassifier(nn.Module):
         x = torch.sum(x * weights.unsqueeze(-1), dim=1)
 
         x = self.relu(self.layer1(x))
-        return self.output(x)
+        return self.output(x), x
 

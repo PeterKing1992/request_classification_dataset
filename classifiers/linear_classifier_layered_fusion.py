@@ -30,5 +30,5 @@ class ticketClassifier(nn.Module):
             fused += layer_weights[i] * hidden_states[i]
 
         x = self.relu(self.layer1(fused))
-        return self.output(x)
+        return self.output(x), x
 

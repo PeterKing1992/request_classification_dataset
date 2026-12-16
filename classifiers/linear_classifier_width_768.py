@@ -20,5 +20,5 @@ class ticketClassifier(nn.Module):
         encoded = self.distilbert(input_ids=input_ids, attention_mask=attention_mask)
         x = encoded.last_hidden_state[:, 0, :]
         x = self.relu(self.layer1(x))
-        return self.output(x)
+        return self.output(x), x
 

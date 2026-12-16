@@ -14,4 +14,5 @@ class ticketClassifier(nn.Module):
             attention_mask = input_ids != self.distilbert.config.pad_token_id
 
         encoded = self.distilbert(input_ids=input_ids, attention_mask=attention_mask)
-        return self.output(encoded.last_hidden_state[:, 0, :])
+        x = encoded.last_hidden_state[:, 0, :]
+        return self.output(x), x
