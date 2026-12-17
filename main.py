@@ -21,7 +21,6 @@ from training import run_training, tokenize_data
 def main():
     classifiers = {
         "linear": LinearClassifier,
-        "roberta": RobertaClassifier,
         "linear_supcon": LinearClassifier,
         "attention": AttentionClassifier,
         "fusion": LayerFusionClassifier,
@@ -31,28 +30,30 @@ def main():
         "1x768": Classifier768,
         "2x384": Classifier2x384,
     }
+    roberta_models = {"roberta": "linear", "ROBERTA pooling": "pooling"}
     parser = argparse.ArgumentParser()
     parser.add_argument("--backbone", choices=["distilbert", "roberta"],
                         help="Pretrained encoder (default: distilbert)")
-    parser.add_argument("--model", choices=classifiers,
-                        help="Classifier (default: 1x768 for DistilBERT, linear for RoBERTa)")
+    parser.add_argument("--model", choices=[*classifiers, *roberta_models],
+                        help='Classifier (default: 1x768 for DistilBERT, linear for RoBERTa). '
+                             'Use "ROBERTA pooling" for masked mean pooling.')
     parser.add_argument("--freeze-backbone", action="store_true", help="Train only the classifier head")
     parser.add_argument("--max-epochs", type=int, help="Optional limit on training epochs")
     parser.add_argument("--patience", type=int, default=2, help="Epochs to wait for improvement")
     parser.add_argument("--min-delta", type=float, default=1e-4, help="Minimum decrease in validation loss")
     args = parser.parse_args()
-    if args.model == "roberta":
+    if args.model in roberta_models:
         if args.backbone == "distilbert":
-            parser.error("Use --model linear with --backbone distilbert")
+            parser.error(f'--model "{args.model}" requires the RoBERTa backbone')
         args.backbone = "roberta"
-        args.model = "linear"
+        args.model = roberta_models[args.model]
 
     backbone_name = args.backbone or "distilbert"
     if args.model is None:
         args.model = "linear" if backbone_name == "roberta" else "1x768"
 
-    if backbone_name == "roberta" and args.model not in ("linear", "1x384", "fusion", "attention", "supcon"):
-        parser.error("RoBERTa supports linear, 1x384, fusion, attention and supcon")
+    if backbone_name == "roberta" and args.model not in ("linear", "pooling", "1x384", "fusion", "attention", "supcon"):
+        parser.error('RoBERTa supports linear, "ROBERTA pooling", 1x384, fusion, attention and supcon')
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     lr = 1e-3 if args.freeze_backbone else 2e-5
@@ -75,6 +76,8 @@ def main():
     if backbone_name == "roberta":
         if args.model == "linear":
             model = RobertaClassifier()
+        elif args.model == "pooling":
+            model = RobertaClassifier(pooling="mean")
         else:
             model = classifiers[args.model]("roberta")
         model.run_name = f"ticketClassifier_roberta_{args.model}"
