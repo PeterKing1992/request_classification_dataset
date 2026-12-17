@@ -3,4 +3,5 @@
 /banking77_test.csv
 __pycache__/
 /distilbert_model/
+/roberta_model/
 /plots/**/*.pt

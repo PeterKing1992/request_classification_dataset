@@ -1,3 +1,5 @@
+import random
+from collections import defaultdict
 from datetime import datetime
 from pathlib import Path
 
@@ -112,15 +114,34 @@ def save_training_plots(results, test_labels, test_predictions):
     return plot_dir
 
 
+def sample_batch(groups, batch_size, rng):
+    indices = []
+    for group in rng.sample(groups, batch_size // 2):
+        indices.extend(rng.sample(group, 2))
+    return indices
+
+
 def training_loop(model, train_set, train_v, validation_set, validation_v,
                   test_set, test_v, max_epochs=300, batch_size=40,
                   patience=12, min_delta=1e-4, lr=1e-4, use_supcon=False):
     """Train, select on validation loss, restore the best state, then test once."""
     optimizer = torch.optim.Adam([p for p in model.parameters() if p.requires_grad], lr=lr)
     backbone = getattr(model, "distilbert", None)
+    if backbone is None:
+        backbone = getattr(model, "roberta", None)
     frozen = backbone is not None and not any(p.requires_grad for p in backbone.parameters())
     loss_fn = nn.CrossEntropyLoss()
     batch_starts = list(range(0, len(train_set), batch_size))
+    if use_supcon:
+        rng = random.Random(torch.initial_seed())
+        by_label = defaultdict(list)
+        for i, label in enumerate(train_v.tolist()):
+            by_label[label].append(i)
+
+        groups = [group for group in by_label.values() if len(group) >= 2]
+        if batch_size % 2 or batch_size // 2 > len(groups):
+            raise ValueError("SupCon needs an even batch size and enough distinct classes for each pair.")
+
     # TODO 2: initialise histories for training loss, validation loss, and
     #         validation accuracy, along with best-state and stale-epoch trackers.
     training_loss_history = []
@@ -141,14 +162,16 @@ def training_loop(model, train_set, train_v, validation_set, validation_v,
             backbone.eval()
         training_loss_list = []
         correct = 0
-        if use_supcon:
-            order = torch.randperm(len(train_set), device=train_set.device)
-            train_set = train_set[order]
-            train_v = train_v[order]
-
+        total_samples = 0
         for i in batch_starts:
-            batch = train_set[i: i+batch_size]
-            batch_labels = train_v[i: i+batch_size]
+            if use_supcon:
+                indices = sample_batch(groups, batch_size, rng)
+            else:
+                indices = slice(i, i + batch_size)
+
+            batch = train_set[indices]
+            batch_labels = train_v[indices]
+            total_samples += len(batch_labels)
             logits, features = model(batch)
             loss = loss_fn(logits, batch_labels)
             training_loss_list.append(loss.item())
@@ -168,7 +191,7 @@ def training_loop(model, train_set, train_v, validation_set, validation_v,
 
         mean_loss = sum(training_loss_list) / len(training_loss_list)
         training_loss_history.append(mean_loss)
-        training_accuracy_history.append(correct / len(train_v))
+        training_accuracy_history.append(correct / total_samples)
         
     # TODO 5: save a deep copy whenever validation loss improves by `min_delta`;
     #         stop after `patience` non-improving epochs.
