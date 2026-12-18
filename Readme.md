@@ -36,15 +36,15 @@ python main.py --model attention --freeze-backbone --runs 3
 
 | `--model` value | Supported backbones | What it does |
 | --- | --- | --- |
-| `linear` | DistilBERT, RoBERTa | Maps the first token directly to 77 class scores. Default for RoBERTa. |
-| `1x192` | DistilBERT | Uses the first token and one hidden layer with 192 units. |
-| `1x384` | DistilBERT, RoBERTa | Uses the first token and one hidden layer with 384 units. |
-| `1x768` | DistilBERT | Uses the first token and one hidden layer with 768 units. Default for DistilBERT. |
-| `2x384` | DistilBERT | Uses the first token and two hidden layers with 384 units each. |
+| `linear` | DistilBERT, RoBERTa | Maps the CLS token directly to 77 class scores. Default for RoBERTa. |
+| `1x192` | DistilBERT | Uses the CLS token and one hidden layer with 192 units. |
+| `1x384` | DistilBERT, RoBERTa | Uses the CLS token and one hidden layer with 384 units. |
+| `1x768` | DistilBERT | Uses the CLS token and one hidden layer with 768 units. Default for DistilBERT. |
+| `2x384` | DistilBERT | Uses the CLS token and two hidden layers with 384 units each. |
 | `attention` | DistilBERT, RoBERTa | Learns how much weight to give each non-padding token, then passes the weighted sum to the `1x384` classifier. |
-| `fusion` | DistilBERT, RoBERTa | Learns how to combine the first token from each encoder layer, then passes the result to the `1x384` classifier. |
+| `fusion` | DistilBERT, RoBERTa | Learns how to combine the CLS token from each encoder layer, then passes the result to the `1x384` classifier. |
 | `supcon` | DistilBERT, RoBERTa | Trains the `1x384` classifier with cross-entropy and supervised contrastive loss on the hidden layer features. |
-| `linear_supcon` | DistilBERT | Uses a linear classifier with supervised contrastive loss on the first token. With a frozen encoder, only cross-entropy updates the classifier. |
+| `linear_supcon` | DistilBERT | Uses a linear classifier with supervised contrastive loss on the CLS token. With a frozen encoder, only cross-entropy updates the classifier. |
 | `roberta` | RoBERTa | Equivalent to `--backbone roberta --model linear`. |
 | `"ROBERTA pooling"` | RoBERTa | Averages non-padding token embeddings before applying a linear classifier. Include the quotes and use the capitalization shown. |
 
