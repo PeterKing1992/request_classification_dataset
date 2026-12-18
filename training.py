@@ -1,6 +1,8 @@
+import csv
 import random
 from collections import defaultdict
 from datetime import datetime
+from itertools import zip_longest
 from pathlib import Path
 
 # We import torch and the nn module
@@ -13,7 +15,7 @@ from tqdm import tqdm
 
 # We need few items from Scikit-Learn
 import sklearn.datasets as DataSets
-from sklearn.metrics import ConfusionMatrixDisplay
+from sklearn.metrics import ConfusionMatrixDisplay, confusion_matrix
 
 # Also we need to plot few curves
 import matplotlib.pyplot as plt
@@ -49,12 +51,12 @@ def evaluate(model, X_data, v_data, loss_fn, *, batch_size=32, return_prediction
     return accuracy, loss
 
 
-def add_run_summary(ax, results):
-    best_accuracy = max(results["validation_accuracy_history"])
-    summary = (
-        f"Best validation accuracy {best_accuracy:.2%}    |    "
-        f"final test accuracy {results['test_accuracy'].item():.2%}\n"
-    )
+def new_plot_dir(name):
+    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+    return Path(__file__).resolve().parent / "plots" / f"{name}_{timestamp}"
+
+
+def add_run_summary(ax, summary):
     ax.annotate(
         summary, xy=(0.5, 0), xycoords="axes fraction",
         xytext=(0, -48), textcoords="offset points",
@@ -63,55 +65,64 @@ def add_run_summary(ax, results):
     )
 
 
-def save_training_plots(results, test_labels, test_predictions):
-    model = results["model"]
-    model_name = getattr(model, "run_name", type(model).__name__)
-    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
-    plot_dir = Path(__file__).resolve().parent / "plots" / f"{model_name}_{timestamp}"
-    plot_dir.mkdir(parents=True)
-
-    epochs = range(1, results["stopping_epoch"] + 1)
+def save_training_plots(runs, plot_dir, summary):
+    plot_dir.mkdir(parents=True, exist_ok=True)
+    epochs = range(1, max(run["stopping_epoch"] for run in runs) + 1)
     marker = "o" if len(epochs) <= 20 else None
+    prefix = "Mean " if len(runs) > 1 else ""
 
-    fig, ax = plt.subplots(figsize=(8, 4.5))
-    ax.plot(epochs, results["training_loss_history"], label="Training", marker=marker)
-    ax.plot(epochs, results["validation_loss_history"], label="Validation", marker=marker)
-    ax.set(title="Training and validation loss", xlabel="Epoch", ylabel="Loss")
-    ax.xaxis.set_major_locator(MaxNLocator(integer=True))
-    ax.grid(axis="y", alpha=0.25)
-    ax.legend()
-    add_run_summary(ax, results)
-    fig.savefig(plot_dir / "loss_curve.png", dpi=180, bbox_inches="tight")
-    plt.close(fig)
+    for metric in ("loss", "accuracy"):
+        fig, ax = plt.subplots(figsize=(8, 4.5))
+        for split in ("training", "validation"):
+            histories = [run[f"{split}_{metric}_history"] for run in runs]
+            values = [np.nanmean(epoch) for epoch in zip_longest(*histories, fillvalue=np.nan)]
+            ax.plot(epochs, values, label=split.capitalize(), marker=marker)
 
-    fig, ax = plt.subplots(figsize=(8, 4.5))
-    ax.plot(epochs, results["training_accuracy_history"], label="Training", marker=marker)
-    ax.plot(epochs, results["validation_accuracy_history"], label="Validation", marker=marker)
-    ax.set(title="Training and validation accuracy", xlabel="Epoch", ylabel="Accuracy")
-    ax.xaxis.set_major_locator(MaxNLocator(integer=True))
-    ax.yaxis.set_major_formatter(PercentFormatter(1))
-    ax.grid(axis="y", alpha=0.25)
-    ax.legend()
-    add_run_summary(ax, results)
-    fig.savefig(plot_dir / "accuracy_curve.png", dpi=180, bbox_inches="tight")
-    plt.close(fig)
+        ax.set(title=f"{prefix}training and validation {metric}".capitalize(),
+               xlabel="Epoch", ylabel=metric.capitalize())
+        ax.xaxis.set_major_locator(MaxNLocator(integer=True))
+        if len(runs) > 1:
+            ticks = np.linspace(1, len(epochs), min(10, len(epochs)), dtype=int)
+            labels = []
+            for epoch in ticks:
+                count = sum(run["stopping_epoch"] >= epoch for run in runs)
+                labels.append(f"{epoch} ({count})")
+            ax.set_xticks(ticks, labels)
+            ax.set_xlabel("Epoch (runs contributing)")
+        if metric == "accuracy":
+            ax.yaxis.set_major_formatter(PercentFormatter(1))
+        ax.grid(axis="y", alpha=0.25)
+        ax.legend()
+        add_run_summary(ax, summary)
+        fig.savefig(plot_dir / f"{metric}_curve.png", dpi=180, bbox_inches="tight")
+        plt.close(fig)
 
     fig, ax = plt.subplots(figsize=(15, 15))
-    ConfusionMatrixDisplay.from_predictions(
-        test_labels.cpu().flatten().long(),
-        test_predictions.cpu().flatten().long(),
-        labels=range(77),
-        include_values=False,
-        cmap="Blues",
-        colorbar=True,
-        ax=ax,
-    )
-    ax.set_title("Confusion matrix on the test set")
-    add_run_summary(ax, results)
+    matrix = np.mean([run["confusion_matrix"] for run in runs], axis=0)
+    ConfusionMatrixDisplay(matrix).plot(include_values=False, cmap="Blues", ax=ax)
+    ax.set_title(f"{prefix}confusion matrix on the test set".capitalize())
+    add_run_summary(ax, summary)
     fig.savefig(plot_dir / "confusion_matrix.png", dpi=180, bbox_inches="tight")
     plt.close(fig)
 
-    return plot_dir
+
+def save_average_results(runs, plot_dir):
+    scores = [run["test_accuracy"].item() for run in runs]
+    mean = np.mean(scores)
+    std = np.std(scores, ddof=1)
+    summary = f"{len(runs)} runs    |    Mean test accuracy {mean:.2%}    |    SD {std * 100:.2f} pp"
+    save_training_plots(runs, plot_dir, summary)
+
+    with (plot_dir / "summary.csv").open("w", newline="") as file:
+        writer = csv.writer(file)
+        writer.writerow(["seed", "best_epoch", "stopping_epoch", "test_accuracy"])
+        for run, score in zip(runs, scores):
+            writer.writerow([run["seed"], run["best_epoch"] + 1, run["stopping_epoch"], score])
+        writer.writerow(["mean", "", "", mean])
+        writer.writerow(["std", "", "", std])
+
+    print(summary)
+    print(f"Average plots and results saved to {plot_dir}")
 
 
 def sample_batch(groups, batch_size, rng):
@@ -123,7 +134,7 @@ def sample_batch(groups, batch_size, rng):
 
 def training_loop(model, train_set, train_v, validation_set, validation_v,
                   test_set, test_v, max_epochs=300, batch_size=40,
-                  patience=12, min_delta=1e-4, lr=1e-4, use_supcon=False):
+                  patience=12, min_delta=1e-4, lr=1e-4, use_supcon=False, plot_dir=None):
     """Train, select on validation loss, restore the best state, then test once."""
     optimizer = torch.optim.Adam([p for p in model.parameters() if p.requires_grad], lr=lr)
     backbone = getattr(model, "distilbert", None)
@@ -226,27 +237,33 @@ def training_loop(model, train_set, train_v, validation_set, validation_v,
         "validation_accuracy_history": validation_accuracy_history, 
         "validation_accuracy": validation_accuracy, 
         "validation_loss": validation_loss,
-        "test_accuracy": accuracy, 
+        "test_accuracy": accuracy,
+        "confusion_matrix": confusion_matrix(test_v.cpu(), test_predictions.cpu(), labels=range(77)),
         "test_loss": loss, 
         "best_epoch": best_epoch, 
         "stopping_epoch": num_epochs, 
         "patience": patience,
         "minimum_improvement": min_delta
     }
-    results["plot_dir"] = save_training_plots(results, test_v, test_predictions)
+    if plot_dir is None:
+        plot_dir = new_plot_dir(getattr(model, "run_name", type(model).__name__))
+    results["plot_dir"] = plot_dir
+    summary = (f"Best validation accuracy {max(validation_accuracy_history):.2%}    |    "
+               f"final test accuracy {accuracy.item():.2%}")
+    save_training_plots([results], plot_dir, summary)
     return results
 
 
 def run_training(train_set, train_v, validation_set, validation_v, test_set, test_v,
                  *, model=None, lr=1e-4, batch_size=40, max_epochs=300,
-                 patience=12, min_delta=1e-4, use_supcon=False):
+                 patience=12, min_delta=1e-4, use_supcon=False, plot_dir=None):
     if model is None:
         model = SupConClassifier() if use_supcon else ticketClassifier()
 
     result_dict = training_loop(
         model, train_set, train_v, validation_set, validation_v, test_set, test_v,
         lr=lr, batch_size=batch_size, max_epochs=max_epochs,
-        patience=patience, min_delta=min_delta, use_supcon=use_supcon
+        patience=patience, min_delta=min_delta, use_supcon=use_supcon, plot_dir=plot_dir
     )
 
     if max_epochs is None or result_dict["stopping_epoch"] < max_epochs:
