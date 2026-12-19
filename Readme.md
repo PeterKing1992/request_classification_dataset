@@ -53,3 +53,9 @@ python main.py --model attention --freeze-backbone --runs 3
 ```bash
 python demo.py
 ```
+
+## 6. To aggregate the statistics for the test on external data run the following
+
+```bash
+python calculate_results.py
+```
